@@ -28,7 +28,10 @@ dependencies = [
 dynamic = ['version']
 
 [project.optional-dependencies]
-mineru = ["mineru[pipeline]"]
+# mineru 4.x is a rewrite of the CLI and mineru-api that the mineru backend
+# drives, and has no `pipeline` extra; only 3.x works (issue #11). Keep in
+# step with MINERU_SUPPORTED_SPEC in document2md/converter.py.
+mineru = ["mineru[pipeline]>=3.4.5,<4"]
 test = ["pytest>=7.0"]
 
 [project.urls]
@@ -42,3 +45,8 @@ include = ["document2md", "document2md.*"]
 
 [tool.setuptools.dynamic]
 version = {attr = 'document2md.__version__'}
+
+[tool.pytest.ini_options]
+markers = [
+    "mineru: runs the real mineru CLI (opt-in, see tests/test_mineru_smoke.py)",
+]

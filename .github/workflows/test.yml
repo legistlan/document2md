@@ -21,12 +21,21 @@ jobs:
       - name: Install system dependencies (mineru's opencv needs libGL)
         if: matrix.package == 'document2md'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libgl1 libglib2.0-0
+      # The mineru pipeline models (opendatalab/PDF-Extract-Kit-1.0, ~1.1 GB)
+      # for the smoke test; keyed on the mineru pin so bumping it refreshes it.
+      - name: Cache mineru's models
+        if: matrix.package == 'document2md' && matrix.python-version == '3.12'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: mineru-models-3.4.5-${{ runner.os }}
       # document2md is the repository root; dof2md is the old name's
       # tombstone, a one-release appendix in its own subdirectory. Installing
-      # document2md here pulls the full mineru[pipeline] in on purpose: the
-      # tests never import mineru (they mock the subprocess boundary), but
-      # this is the one place that proves the declared dependency actually
-      # installs on every supported Python.
+      # document2md here pulls the full mineru[pipeline]>=3.4.5,<4 in on
+      # purpose: most tests never import mineru (they mock the subprocess
+      # boundary), but this proves the declared dependency actually installs on
+      # every supported Python, and the Python 3.12 leg also runs one real,
+      # non-mocked mineru conversion (the smoke test, below).
       - name: Install package and test dependencies
         run: |
           if [ "${{ matrix.package }}" = "document2md" ]; then
@@ -41,6 +50,15 @@ jobs:
           else
             pytest dof2md/tests
           fi
+      # The one real (non-mocked) mineru conversion; every other leg leaves
+      # DOCUMENT2MD_MINERU_SMOKE unset, so the test is skipped there.
+      - name: Smoke-test the real mineru
+        if: matrix.package == 'document2md' && matrix.python-version == '3.12'
+        timeout-minutes: 45
+        env:
+          DOCUMENT2MD_MINERU_SMOKE: "1"
+          MINERU_MODEL_SOURCE: huggingface
+        run: pytest tests -m mineru -v
 
   # A light install with no mineru extra and no apt packages: proves the
   # suite and the whole import graph need no mineru at all, i.e. that

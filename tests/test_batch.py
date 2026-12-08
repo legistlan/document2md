@@ -75,6 +75,22 @@ class TestBatchConverterBackend(unittest.TestCase):
             self.assertEqual(convert.backend, "pymupdf")
 
     @patch("document2md.batch.MineruServer")
+    @patch("document2md.converter._mineru_version", return_value=(4, 4, 0))
+    @patch("document2md.converter.shutil.which", return_value="/usr/bin/mineru")
+    @patch("document2md.batch.shutil.which", return_value="/usr/bin/mineru")
+    def test_auto_raises_when_the_mineru_on_path_is_unsupported(
+        self, mock_batch_which, mock_which, mock_version, mock_server_cls
+    ):
+        # No silent fallback to pymupdf: an unsupported mineru on PATH is an error.
+        with self.assertRaises(RuntimeError) as ctx:
+            with BatchConverter(backend="auto"):
+                pass
+
+        self.assertIn("4.4.0", str(ctx.exception))
+        self.assertIn(">=3.4.5,<4", str(ctx.exception))
+        mock_server_cls.assert_not_called()
+
+    @patch("document2md.batch.MineruServer")
     @patch("document2md.batch._converter._require_mineru")
     def test_explicit_mineru_backend(self, mock_require_mineru, mock_server_cls):
         with BatchConverter(backend="mineru") as convert:

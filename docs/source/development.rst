@@ -51,6 +51,27 @@ exception: it exercises the real ``pymupdf``/``pymupdf4llm``, building its
 own PDFs on the fly with PyMuPDF, since that backend is small and core
 rather than optional.
 
+The ``mineru`` extra is pinned to ``mineru[pipeline]>=3.4.5,<4`` (mineru 4
+rewrote the CLI and ``mineru-api`` server the backend drives), and
+``document2md.converter._require_mineru`` checks the version of the ``mineru``
+on ``PATH`` at run time, caching ``mineru --version`` per executable. The
+constants are ``MINERU_MIN_VERSION``, ``MINERU_MAX_VERSION`` and
+``MINERU_SUPPORTED_SPEC``; keep them in step with the extra in
+``pyproject.toml``.
+
+``tests/test_mineru_smoke.py`` is the second exception to "the suite never
+runs ``mineru``": one real, non-mocked conversion of a PDF and of a set of
+two images. It carries the ``mineru`` pytest marker and is skipped unless
+``DOCUMENT2MD_MINERU_SMOKE=1`` is set and a supported ``mineru`` is on
+``PATH`` (with its models, about 1.1 GB, cached):
+
+.. code-block:: bash
+
+   DOCUMENT2MD_MINERU_SMOKE=1 python -m pytest tests -m mineru -v
+
+CI runs it on exactly one leg (``document2md``, Python 3.12), with the
+Hugging Face model cache restored.
+
 Building the docs and the website
 ------------------------------------
 
