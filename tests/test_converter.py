@@ -7,6 +7,8 @@ from unittest.mock import MagicMock, patch
 
 from document2md.converter import (
     DEFAULT_TIMEOUT_SECONDS,
+    _mineru_version,
+    _require_mineru,
     convert_images_to_markdown,
     convert_to_markdown,
 )
@@ -55,6 +57,14 @@ def _fake_mineru_run_text_only(cmd, check, timeout=None):
 
 class TestConvertToMarkdown(unittest.TestCase):
     def setUp(self):
+        # _require_mineru also checks the version `mineru --version` reports;
+        # these tests are about conversion, not that gate (see
+        # TestMineruVersionGate), so pretend a supported mineru is installed.
+        version_patcher = patch(
+            "document2md.converter._mineru_version", return_value=(3, 4, 5)
+        )
+        version_patcher.start()
+        self.addCleanup(version_patcher.stop)
         self.tmpdir = tempfile.TemporaryDirectory()
         self.pdf_path = Path(self.tmpdir.name) / "02011980-MAT.pdf"
         self.pdf_path.write_bytes(b"%PDF-1.4 fake")
@@ -164,6 +174,11 @@ class TestConvertToMarkdown(unittest.TestCase):
 
 class TestConvertImagesToMarkdown(unittest.TestCase):
     def setUp(self):
+        version_patcher = patch(
+            "document2md.converter._mineru_version", return_value=(3, 4, 5)
+        )
+        version_patcher.start()
+        self.addCleanup(version_patcher.stop)
         self.tmpdir = tempfile.TemporaryDirectory()
         self.md_path = Path(self.tmpdir.name) / "nota-5793654.md"
         self.images = [
@@ -279,3 +294,81 @@ class TestConvertImagesToMarkdown(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _version_run(stdout="", stderr="", returncode=0):
+    return MagicMock(return_value=MagicMock(stdout=stdout, stderr=stderr, returncode=returncode))
+
+
+class TestMineruVersionGate(unittest.TestCase):
+    def setUp(self):
+        _mineru_version.cache_clear()
+        self.addCleanup(_mineru_version.cache_clear)
+        which_patcher = patch(
+            "document2md.converter.shutil.which", return_value="/usr/local/bin/mineru"
+        )
+        which_patcher.start()
+        self.addCleanup(which_patcher.stop)
+
+    def _check(self, **run_kwargs):
+        with patch("document2md.converter.subprocess.run", _version_run(**run_kwargs)) as run:
+            _require_mineru()
+        return run
+
+    def test_accepts_the_minimum_supported_version(self):
+        self._check(stdout="mineru, version 3.4.5\n")
+
+    def test_accepts_a_later_3x_version(self):
+        self._check(stdout="mineru, version 3.5.0\n")
+
+    def test_accepts_version_printed_on_stderr(self):
+        self._check(stderr="mineru, version 3.4.5\n")
+
+    def test_rejects_mineru_4(self):
+        for found in ("4.0.0", "4.4.0"):
+            _mineru_version.cache_clear()
+            with self.subTest(found=found):
+                with self.assertRaises(RuntimeError) as ctx:
+                    self._check(stdout=f"mineru, version {found}\n")
+                message = str(ctx.exception)
+                self.assertIn(found, message)
+                self.assertIn(">=3.4.5,<4", message)
+                self.assertIn("/usr/local/bin/mineru", message)
+                self.assertIn("document2md[mineru]", message)
+                self.assertIn(
+                    'uv tool install "mineru[pipeline]>=3.4.5,<4" --with six', message
+                )
+
+    def test_rejects_a_version_below_the_minimum(self):
+        with self.assertRaises(RuntimeError) as ctx:
+            self._check(stdout="mineru, version 3.4.4\n")
+        self.assertIn("3.4.4", str(ctx.exception))
+
+    def test_rejects_unparsable_output(self):
+        with self.assertRaises(RuntimeError) as ctx:
+            self._check(stdout="no digits here\n")
+        self.assertIn("unknown version", str(ctx.exception))
+
+    def test_rejects_a_failing_version_call(self):
+        with self.assertRaises(RuntimeError) as ctx:
+            self._check(stdout="mineru, version 3.4.5\n", returncode=2)
+        self.assertIn("unknown version", str(ctx.exception))
+
+    def test_rejects_when_the_version_call_cannot_run(self):
+        for exc in (OSError("boom"), subprocess.TimeoutExpired("mineru", 120)):
+            _mineru_version.cache_clear()
+            with self.subTest(exc=type(exc).__name__):
+                with patch("document2md.converter.subprocess.run", side_effect=exc):
+                    with self.assertRaises(RuntimeError) as ctx:
+                        _require_mineru()
+                self.assertIn("unknown version", str(ctx.exception))
+
+    def test_runs_version_once_per_executable(self):
+        with patch(
+            "document2md.converter.subprocess.run",
+            _version_run(stdout="mineru, version 3.4.5\n"),
+        ) as run:
+            _require_mineru()
+            _require_mineru()
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args[0][0], ["/usr/local/bin/mineru", "--version"])

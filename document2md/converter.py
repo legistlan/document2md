@@ -7,7 +7,9 @@ set (see document2md.mineru_server), so a batch of documents shares one warm
 server instead of each call starting and stopping its own.
 """
 import contextlib
+import functools
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -40,13 +42,60 @@ def _mineru_out_dir(md_path: Path, keep_mineru_output: bool):
     return tempfile.TemporaryDirectory()
 
 
+# The mineru releases the backend drives. Keep in step with the `mineru` extra
+# in pyproject.toml (`mineru[pipeline]>=3.4.5,<4`): mineru 4 replaced the CLI
+# and the mineru-api server this module shells out to, so only 3.x works.
+MINERU_MIN_VERSION = (3, 4, 5)
+MINERU_MAX_VERSION = (4,)  # exclusive
+MINERU_SUPPORTED_SPEC = ">=3.4.5,<4"
+
+
+@functools.lru_cache(maxsize=None)
+def _mineru_version(executable: str) -> tuple[int, ...] | None:
+    """The version `executable --version` reports, as a tuple of ints, or None
+    when it can't be determined (the call fails or its output has no version).
+
+    Cached per executable path, so a batch of documents runs `--version` once
+    rather than once per document."""
+    try:
+        proc = subprocess.run(
+            [executable, "--version"], capture_output=True, text=True, timeout=120
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    match = re.search(r"\d+(?:\.\d+)+", f"{proc.stdout}\n{proc.stderr}")
+    if match is None:
+        return None
+    return tuple(int(part) for part in match.group().split("."))
+
+
 def _require_mineru() -> None:
     """Raise RuntimeError with an actionable message if the `mineru` CLI
-    isn't on PATH, instead of letting `subprocess.run` fail opaquely."""
-    if shutil.which("mineru") is None:
+    isn't on PATH, or is a version this backend can't drive (anything outside
+    MINERU_SUPPORTED_SPEC), instead of letting `subprocess.run` fail opaquely.
+
+    The version is checked at run time, not only through the pip pin, because
+    mineru is often installed outside document2md's environment (a standalone
+    uv tool, say), where the pin protects nothing."""
+    path = shutil.which("mineru")
+    if path is None:
         raise RuntimeError(
             "'mineru' is required for the mineru backend but isn't installed. "
             'Install it with: pip install "document2md[mineru]"'
+        )
+    version = _mineru_version(path)
+    if version is None or not MINERU_MIN_VERSION <= version < MINERU_MAX_VERSION:
+        found = "unknown version" if version is None else ".".join(map(str, version))
+        raise RuntimeError(
+            f"mineru {found} at {path} is not supported; document2md's mineru "
+            f"backend needs mineru{MINERU_SUPPORTED_SPEC} (mineru 4 replaced the "
+            "CLI it drives). Install a supported version with: "
+            'pip install "document2md[mineru]" (or, for a standalone tool: '
+            # --with six: mineru 3.4.5 imports `six` without declaring it
+            # (review fix-1 of issue #11).
+            f'uv tool install "mineru[pipeline]{MINERU_SUPPORTED_SPEC}" --with six)'
         )
 
 

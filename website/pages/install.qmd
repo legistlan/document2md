@@ -27,6 +27,18 @@ mineru's OpenCV dependency also needs two system packages:
 sudo apt-get install libgl1 libglib2.0-0
 ```
 
+The extra pins `mineru[pipeline]>=3.4.5,<4`. mineru 4 is a rewrite of the
+command line and the `mineru-api` server that document2md drives (and it has
+no `pipeline` extra), so only mineru 3.x is supported. The extra also installs
+`six`, which mineru 3.4.5 imports without declaring it. mineru is often
+installed outside document2md's environment, so the `mineru` found on `PATH`
+is also checked when a conversion starts, and an unsupported one is refused.
+To install mineru on its own, as a standalone tool, use a supported version:
+
+```bash
+uv tool install "mineru[pipeline]>=3.4.5,<4" --with six
+```
+
 **License note.** PyMuPDF and pymupdf4llm — the light `pymupdf` backend's
 dependency — are AGPL-3.0 licensed, unlike document2md itself
 (Apache-2.0). Check that fits your project before redistributing.
