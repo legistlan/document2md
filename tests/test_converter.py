@@ -335,7 +335,9 @@ class TestMineruVersionGate(unittest.TestCase):
                 self.assertIn(">=3.4.5,<4", message)
                 self.assertIn("/usr/local/bin/mineru", message)
                 self.assertIn("document2md[mineru]", message)
-                self.assertIn('uv tool install "mineru[pipeline]>=3.4.5,<4"', message)
+                self.assertIn(
+                    'uv tool install "mineru[pipeline]>=3.4.5,<4" --with six', message
+                )
 
     def test_rejects_a_version_below_the_minimum(self):
         with self.assertRaises(RuntimeError) as ctx:

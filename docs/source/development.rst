@@ -52,7 +52,8 @@ own PDFs on the fly with PyMuPDF, since that backend is small and core
 rather than optional.
 
 The ``mineru`` extra is pinned to ``mineru[pipeline]>=3.4.5,<4`` (mineru 4
-rewrote the CLI and ``mineru-api`` server the backend drives), and
+rewrote the CLI and ``mineru-api`` server the backend drives) plus ``six``
+(mineru 3.4.5 imports it without declaring it), and
 ``document2md.converter._require_mineru`` checks the version of the ``mineru``
 on ``PATH`` at run time, caching ``mineru --version`` per executable. The
 constants are ``MINERU_MIN_VERSION``, ``MINERU_MAX_VERSION`` and

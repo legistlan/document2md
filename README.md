@@ -53,7 +53,9 @@ and `mineru-api` server this backend drives, so only mineru 3.x is supported.
 The version of the `mineru` found on `PATH` is also checked at run time (it is
 often installed outside this package's environment, e.g. as a standalone `uv
 tool`), and an unsupported one is refused with an error naming it. A
-standalone install: `uv tool install "mineru[pipeline]>=3.4.5,<4"`.
+standalone install: `uv tool install "mineru[pipeline]>=3.4.5,<4" --with six`
+(mineru 3.4.5 imports `six` without declaring it, so the extra, and this
+command, add it).
 
 `--backend`/`BatchConverter(backend=...)` name each backend explicitly so
 `auto`'s policy (prefer `mineru` when installed, fall back to `pymupdf`

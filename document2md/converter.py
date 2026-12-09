@@ -93,7 +93,9 @@ def _require_mineru() -> None:
             f"backend needs mineru{MINERU_SUPPORTED_SPEC} (mineru 4 replaced the "
             "CLI it drives). Install a supported version with: "
             'pip install "document2md[mineru]" (or, for a standalone tool: '
-            f'uv tool install "mineru[pipeline]{MINERU_SUPPORTED_SPEC}")'
+            # --with six: mineru 3.4.5 imports `six` without declaring it
+            # (review fix-1 of issue #11).
+            f'uv tool install "mineru[pipeline]{MINERU_SUPPORTED_SPEC}" --with six)'
         )
 
 

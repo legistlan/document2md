@@ -80,7 +80,7 @@ trace, whenever it can't proceed:
 - **`mineru <version> at <path> is not supported; document2md's mineru
   backend needs mineru>=3.4.5,<4 (mineru 4 replaced the CLI it drives).
   Install a supported version with: pip install "document2md[mineru]" (or,
-  for a standalone tool: uv tool install "mineru[pipeline]>=3.4.5,<4")`** —
+  for a standalone tool: uv tool install "mineru[pipeline]>=3.4.5,<4" --with six)`** —
   the `mineru` on `PATH` is mineru 4 or newer, older than 3.4.5, or reports no
   version (`<version>` reads `unknown version` then). `--backend auto` raises
   this too rather than falling back to `pymupdf`.

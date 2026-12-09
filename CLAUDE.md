@@ -27,8 +27,9 @@ Its own contribution is:
   one's title in the OCR'd text (`cutter`) — a scanned page usually holds the
   tail of one document and the head of the next.
 
-The `mineru` extra is pinned to `mineru[pipeline]>=3.4.5,<4` (mineru 4
-rewrote the CLI and `mineru-api` the backend drives) and the `mineru` on `PATH`
+The `mineru` extra is pinned to `mineru[pipeline]>=3.4.5,<4` plus `six` (mineru 4
+rewrote the CLI and `mineru-api` the backend drives; mineru 3.4.5 imports `six`
+without declaring it) and the `mineru` on `PATH`
 is checked against the same range at run time, in `converter._require_mineru`.
 
 PyMuPDF and pymupdf4llm are AGPL-3.0 licensed; `document2md` itself stays

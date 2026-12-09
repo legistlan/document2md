@@ -31,7 +31,10 @@ dynamic = ['version']
 # mineru 4.x is a rewrite of the CLI and mineru-api that the mineru backend
 # drives, and has no `pipeline` extra; only 3.x works (issue #11). Keep in
 # step with MINERU_SUPPORTED_SPEC in document2md/converter.py.
-mineru = ["mineru[pipeline]>=3.4.5,<4"]
+# mineru 3.4.5 imports `six` (in its pytorchocr code) without declaring it, so
+# the extra declares it on mineru's behalf; without it every OCR task fails
+# with "No module named 'six'" (review fix-1 of issue #11).
+mineru = ["mineru[pipeline]>=3.4.5,<4", "six"]
 test = ["pytest>=7.0"]
 
 [project.urls]
