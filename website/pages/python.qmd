@@ -43,6 +43,18 @@ with BatchConverter(backend="mineru") as convert:
 else raises `ValueError`. Once entered, the resolved name is available as
 `convert.backend`. See [Backends](backends.qmd) for the `auto` rule.
 
+```python
+with BatchConverter(backend="mineru", mineru_tier="basic") as convert:
+    ...
+```
+
+`mineru_tier` is mineru 4's quality tier: `"flash"`, `"basic"`,
+`"standard"` (default) or `"advanced"`; anything else raises `ValueError`
+before anything starts. It applies to every conversion in the `with` block
+(and is the warm `mineru-api` server's tier ceiling); mineru 3 and the
+`pymupdf` backend accept and ignore it. See
+[Backends](backends.qmd#mineru-4s-quality-tiers).
+
 ## Every option of a single conversion
 
 ```python

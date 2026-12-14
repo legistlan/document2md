@@ -45,8 +45,8 @@ jobs:
       - name: Install docs and package dependencies
         run: |
           pip install -r docs/requirements.txt
-          # --no-deps: keeps the heavy mineru[pipeline] install (and
-          # pymupdf4llm) out of the docs build; autodoc needs neither.
+          # --no-deps: keeps the heavy mineru install (and pymupdf4llm)
+          # out of the docs build; autodoc needs neither.
           pip install --no-deps -e .
 
       - name: Build the developer docs strictly into the site

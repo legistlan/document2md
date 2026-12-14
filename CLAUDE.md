@@ -27,10 +27,16 @@ Its own contribution is:
   one's title in the OCR'd text (`cutter`) — a scanned page usually holds the
   tail of one document and the head of the next.
 
-The `mineru` extra is pinned to `mineru[pipeline]>=3.4.5,<4` plus `six` (mineru 4
-rewrote the CLI and `mineru-api` the backend drives; mineru 3.4.5 imports `six`
-without declaring it) and the `mineru` on `PATH`
-is checked against the same range at run time, in `converter._require_mineru`.
+The `mineru` extra installs mineru 4 (`mineru>=4.4.6,<5`), but at run time
+the backend accepts any `mineru` on `PATH` in `>=3.4.5,<5`
+(`converter._require_mineru`, which returns the version) and dispatches by its
+major version: 3.x through `mineru -o -p -b pipeline` (`_run_mineru3`,
+unchanged since issue #11), 4.x through `mineru-kit parse -f zip --tier`
+(`_run_mineru4`). `mineru_tier`/`--mineru-tier` (default `standard`) is
+mineru 4's quality tier; mineru 3 ignores it. On 4.x, `MineruServer` gets
+`--tier`, its own temporary `--upload-dir` (mineru-api 4.4.6 otherwise
+writes `blobs/` into the cwd) and is polled at `/v1/health` instead of
+`/health`. The package needs Python >=3.11 (mineru 4's floor).
 
 PyMuPDF and pymupdf4llm are AGPL-3.0 licensed; `document2md` itself stays
 Apache-2.0 (see the README's Install section).
@@ -137,18 +143,36 @@ The tests never import `mineru` — they mock the subprocess boundary
 (`document2md.converter.convert_to_markdown` /
 `convert_images_to_markdown`, `document2md.batch.MineruServer`) — so a local
 install with `pip install --no-deps -e .` plus `requests`, `pymupdf4llm` and
-`pytest` runs the whole suite without the gigabytes of `mineru[pipeline]`.
+`pytest` runs the whole suite without the gigabytes of `mineru` and its models.
 `tests/test_pymupdf_backend.py` is one exception: it exercises the real
 `pymupdf`/`pymupdf4llm`, building its own PDFs on the fly with PyMuPDF, since
 that backend is small and core rather than optional. `tests/test_mineru_smoke.py`
-is the other: one real, non-mocked mineru conversion, opt-in via
-`DOCUMENT2MD_MINERU_SMOKE=1` (marker `mineru`) and run in CI on the
-`document2md` / Python 3.12 leg only. CI's `document2md` job
-installs the package fully (`pip install -e ".[mineru,test]"`, plus
-`libgl1`/`libglib2.0-0` for mineru's opencv), proving the declared `mineru`
-extra actually installs; `document2md-light` installs `-e ".[test]"` with no
-apt step, proving the rest of the suite (including the `pymupdf` backend)
+is the other: one real, non-mocked mineru conversion (tier `basic`, for
+speed), opt-in via `DOCUMENT2MD_MINERU_SMOKE=1` (marker `mineru`), against
+whichever supported mineru is on `PATH`, whose version it prints. CI runs it
+twice, in parallel: on the `document2md` / Python 3.12 matrix leg against
+mineru 4 (`~/.mineru/models` cached), and in the `mineru3-smoke` job against
+mineru 3 in its own venv first on `PATH` (`~/.cache/huggingface` cached, plus
+`libgl1`/`libglib2.0-0` for mineru 3's opencv). CI's `document2md` matrix
+legs (Python 3.11 and 3.12) install the package fully (`pip install -e
+".[mineru,test]"`, no apt step: mineru 4 pulls no opencv), proving the
+declared `mineru` extra actually installs; `document2md-light` installs `-e
+".[test]"`, proving the rest of the suite (including the `pymupdf` backend)
 needs no mineru at all.
+
+Both mineru versions can live side by side locally: mineru 3 as a uv tool
+(`uv tool install "mineru[pipeline]>=3.4.5,<4" --with six`), mineru 4 in a
+separate venv (`uv venv -p 3.12 ~/.local/share/document2md/mineru4-venv &&
+uv pip install -p ~/.local/share/document2md/mineru4-venv "mineru>=4.4.6,<5"`),
+selected by prefixing `PATH` with its `bin`. That `bin` has its own `python`,
+so run the smoke test against 4.x with the test environment's interpreter
+named explicitly:
+
+```bash
+DOCUMENT2MD_MINERU_SMOKE=1 python -m pytest tests -m mineru -v -s   # mineru 3
+PY=$(command -v python); PATH=~/.local/share/document2md/mineru4-venv/bin:$PATH \
+    DOCUMENT2MD_MINERU_SMOKE=1 "$PY" -m pytest tests -m mineru -v -s  # mineru 4
+```
 
 Usage examples that would need `mineru` or `pymupdf4llm` (entering a
 `BatchConverter`, running the CLI) live on the Pages site (`website/`) now,

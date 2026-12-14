@@ -48,14 +48,18 @@ add the `mineru` backend for that:
 pip install "document2md[mineru]"
 ```
 
-The extra pins `mineru[pipeline]>=3.4.5,<4`: mineru 4 is a rewrite of the CLI
-and `mineru-api` server this backend drives, so only mineru 3.x is supported.
-The version of the `mineru` found on `PATH` is also checked at run time (it is
-often installed outside this package's environment, e.g. as a standalone `uv
-tool`), and an unsupported one is refused with an error naming it. A
-standalone install: `uv tool install "mineru[pipeline]>=3.4.5,<4" --with six`
-(mineru 3.4.5 imports `six` without declaring it, so the extra, and this
-command, add it).
+document2md needs Python 3.11 or later. The extra installs mineru 4
+(`mineru>=4.4.6,<5`), which runs on the CPU out of the box. A mineru 3.x
+(3.4.5 or later) already on `PATH` keeps working: the version of the `mineru`
+found on `PATH` is checked at run time (it is often installed outside this
+package's environment, e.g. as a standalone `uv tool`) and picks how it is
+driven — `mineru -o -p -b pipeline` on 3.x, `mineru-kit parse` on 4.x — and
+anything outside `>=3.4.5,<5` is refused with an error naming it. On mineru 4,
+`--mineru-tier`/`BatchConverter(mineru_tier=...)` picks its quality tier
+(`flash`, `basic`, `standard` — the default — or `advanced`); mineru 3 ignores
+it. A standalone install: `uv tool install "mineru>=4.4.6,<5"`; to stay on
+mineru 3, `uv tool install "mineru[pipeline]>=3.4.5,<4" --with six` (mineru
+3.4.5 imports `six` without declaring it).
 
 `--backend`/`BatchConverter(backend=...)` name each backend explicitly so
 `auto`'s policy (prefer `mineru` when installed, fall back to `pymupdf`

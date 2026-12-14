@@ -7,9 +7,10 @@ name = "document2md"
 description = "Convert a PDF or a set of scanned page images to Markdown via OCR."
 readme = "README.md"
 license = { text = "Apache-2.0" }
-# 3.10 for the PEP 604 unions (`X | None`) the package evaluates at import:
-# they sit in function signatures, so they run when the module is defined.
-requires-python = ">=3.10"
+# 3.11 because mineru 4, which the `mineru` extra installs, requires it; one
+# Python floor for the whole package rather than one per extra (issue #13).
+# (3.10 was already needed for the PEP 604 unions evaluated at import.)
+requires-python = ">=3.11"
 classifiers = [
     "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
@@ -28,13 +29,13 @@ dependencies = [
 dynamic = ['version']
 
 [project.optional-dependencies]
-# mineru 4.x is a rewrite of the CLI and mineru-api that the mineru backend
-# drives, and has no `pipeline` extra; only 3.x works (issue #11). Keep in
-# step with MINERU_SUPPORTED_SPEC in document2md/converter.py.
-# mineru 3.4.5 imports `six` (in its pytorchocr code) without declaring it, so
-# the extra declares it on mineru's behalf; without it every OCR task fails
-# with "No module named 'six'" (review fix-1 of issue #11).
-mineru = ["mineru[pipeline]>=3.4.5,<4", "six"]
+# The extra installs mineru 4 (issue #13). mineru 4 has no `pipeline` extra
+# (its base package bundles ONNX Runtime and runs on the CPU) and no longer
+# needs `six`, which 3.4.5 imported without declaring. mineru 3.x (>=3.4.5)
+# is still driven at run time when it is the one on PATH, but is no longer
+# what the extra installs. Keep in step with MINERU_SUPPORTED_SPEC and
+# MINERU4_INSTALL_SPEC in document2md/converter.py.
+mineru = ["mineru>=4.4.6,<5"]
 test = ["pytest>=7.0"]
 
 [project.urls]

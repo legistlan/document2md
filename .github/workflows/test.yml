@@ -12,30 +12,32 @@ jobs:
       fail-fast: false
       matrix:
         package: [document2md, dof2md]
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install system dependencies (mineru's opencv needs libGL)
-        if: matrix.package == 'document2md'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libgl1 libglib2.0-0
-      # The mineru pipeline models (opendatalab/PDF-Extract-Kit-1.0, ~1.1 GB)
-      # for the smoke test; keyed on the mineru pin so bumping it refreshes it.
-      - name: Cache mineru's models
+      # No libgl1/libglib2.0-0 apt step here: mineru 4 (what the extra
+      # installs) pulls no opencv, unlike mineru 3; the mineru3-smoke job
+      # below keeps it.
+      #
+      # mineru 4's `basic`-tier models (MinerU-4_models_onnx, ~226 MB, in
+      # ~/.mineru/models) for the smoke test; keyed on the mineru version and
+      # the tier the smoke test asks for, so bumping either refreshes it.
+      - name: Cache mineru 4's models
         if: matrix.package == 'document2md' && matrix.python-version == '3.12'
         uses: actions/cache@v4
         with:
-          path: ~/.cache/huggingface
-          key: mineru-models-3.4.5-${{ runner.os }}
+          path: ~/.mineru/models
+          key: mineru4-models-4.4.6-${{ runner.os }}-basic
       # document2md is the repository root; dof2md is the old name's
       # tombstone, a one-release appendix in its own subdirectory. Installing
-      # document2md here pulls the full mineru[pipeline]>=3.4.5,<4 in on
-      # purpose: most tests never import mineru (they mock the subprocess
-      # boundary), but this proves the declared dependency actually installs on
-      # every supported Python, and the Python 3.12 leg also runs one real,
-      # non-mocked mineru conversion (the smoke test, below).
+      # document2md here pulls the full mineru>=4.4.6,<5 in on purpose: most
+      # tests never import mineru (they mock the subprocess boundary), but
+      # this proves the declared dependency actually installs on every
+      # supported Python, and the Python 3.12 leg also runs one real,
+      # non-mocked mineru 4 conversion (the smoke test, below).
       - name: Install package and test dependencies
         run: |
           if [ "${{ matrix.package }}" = "document2md" ]; then
@@ -50,15 +52,54 @@ jobs:
           else
             pytest dof2md/tests
           fi
-      # The one real (non-mocked) mineru conversion; every other leg leaves
+      # One real (non-mocked) mineru 4 conversion, at the `basic` tier (see
+      # tests/test_mineru_smoke.py); every other leg leaves
       # DOCUMENT2MD_MINERU_SMOKE unset, so the test is skipped there.
-      - name: Smoke-test the real mineru
+      - name: Smoke-test the real mineru 4
         if: matrix.package == 'document2md' && matrix.python-version == '3.12'
-        timeout-minutes: 45
+        timeout-minutes: 30
+        env:
+          DOCUMENT2MD_MINERU_SMOKE: "1"
+        run: pytest tests -m mineru -v -s
+
+  # The same smoke test against mineru 3, which the mineru backend still
+  # drives when it is the one on PATH but which the extra no longer installs
+  # (issue #13). A job of its own, so it runs in parallel with the matrix
+  # instead of lengthening any one leg. mineru 3 lives in its own venv, put
+  # first on PATH; document2md is installed without the extra.
+  mineru3-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install system dependencies (mineru 3's opencv needs libGL)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libgl1 libglib2.0-0
+      # The mineru 3 pipeline models (opendatalab/PDF-Extract-Kit-1.0,
+      # ~1.1 GB); keyed on the mineru 3 version so bumping it refreshes it.
+      - name: Cache mineru 3's models
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: mineru-models-3.4.5-${{ runner.os }}
+      - name: Install package and test dependencies
+        run: pip install -e ".[test]"
+      # `six`: mineru 3.4.5 imports it without declaring it (review fix-1 of
+      # issue #11).
+      - name: Install mineru 3 into its own venv, first on PATH
+        run: |
+          python -m venv ~/mineru3
+          ~/mineru3/bin/pip install "mineru[pipeline]>=3.4.5,<4" six
+          echo "$HOME/mineru3/bin" >> "$GITHUB_PATH"
+      # pytest is called through the setup-python interpreter explicitly,
+      # since ~/mineru3/bin, now first on PATH, has a python of its own.
+      - name: Smoke-test the real mineru 3
         env:
           DOCUMENT2MD_MINERU_SMOKE: "1"
           MINERU_MODEL_SOURCE: huggingface
-        run: pytest tests -m mineru -v
+        run: ${{ env.pythonLocation }}/bin/python -m pytest tests -m mineru -v -s
 
   # A light install with no mineru extra and no apt packages: proves the
   # suite and the whole import graph need no mineru at all, i.e. that
@@ -94,8 +135,8 @@ jobs:
       - name: Install docs and package dependencies
         run: |
           pip install -r docs/requirements.txt
-          # --no-deps: keeps the heavy mineru[pipeline] install (and
-          # pymupdf4llm) out of this job, which is also why website.yml
+          # --no-deps: keeps the heavy mineru install (and pymupdf4llm)
+          # out of this job, which is also why website.yml
           # installs it this way.
           pip install --no-deps -e .
       - name: Build the docs strictly

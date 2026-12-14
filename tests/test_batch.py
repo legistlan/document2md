@@ -15,8 +15,10 @@ class TestBatchConverterServerLifecycle(unittest.TestCase):
         # "auto") whether mineru is on PATH, before starting the server;
         # these tests are about the server lifecycle, not that check, so
         # pretend mineru is always present and satisfied.
-        self._require_mineru_patcher = patch("document2md.batch._converter._require_mineru")
-        self._require_mineru_patcher.start()
+        self._require_mineru_patcher = patch(
+            "document2md.batch._converter._require_mineru", return_value=(3, 4, 5)
+        )
+        self.mock_require_mineru = self._require_mineru_patcher.start()
         self._which_patcher = patch("document2md.batch.shutil.which", return_value="/usr/bin/mineru")
         self._which_patcher.start()
 
@@ -37,6 +39,28 @@ class TestBatchConverterServerLifecycle(unittest.TestCase):
             mock_server_cls.return_value.start.assert_called_once()
 
         mock_server_cls.return_value.stop.assert_called_once()
+
+    @patch("document2md.batch.MineruServer")
+    def test_enter_starts_a_tiered_server_on_mineru_4(self, mock_server_cls):
+        self.mock_require_mineru.return_value = (4, 4, 6)
+
+        with BatchConverter(mineru_tier="basic"):
+            mock_server_cls.assert_called_once_with(tier="basic", mineru_major=4)
+            mock_server_cls.return_value.start.assert_called_once()
+
+        mock_server_cls.return_value.stop.assert_called_once()
+
+    @patch("document2md.batch.MineruServer")
+    def test_mineru_4_server_defaults_to_the_standard_tier(self, mock_server_cls):
+        self.mock_require_mineru.return_value = (4, 4, 6)
+
+        with BatchConverter():
+            mock_server_cls.assert_called_once_with(tier="standard", mineru_major=4)
+
+    @patch("document2md.batch.MineruServer")
+    def test_mineru_3_server_ignores_the_tier(self, mock_server_cls):
+        with BatchConverter(mineru_tier="flash"):
+            mock_server_cls.assert_called_once_with()
 
     @patch("document2md.batch.MineruServer")
     def test_skips_starting_a_server_when_caller_already_has_one(self, mock_server_cls):
@@ -62,6 +86,17 @@ class TestBatchConverterBackend(unittest.TestCase):
 
     @patch("document2md.batch.MineruServer")
     @patch("document2md.batch._converter._require_mineru")
+    def test_unknown_mineru_tier_raises_value_error_before_anything_starts(
+        self, mock_require_mineru, mock_server_cls
+    ):
+        with self.assertRaises(ValueError) as ctx:
+            BatchConverter(backend="mineru", mineru_tier="ultra")
+        self.assertIn("ultra", str(ctx.exception))
+        mock_require_mineru.assert_not_called()
+        mock_server_cls.assert_not_called()
+
+    @patch("document2md.batch.MineruServer")
+    @patch("document2md.batch._converter._require_mineru", return_value=(3, 4, 5))
     @patch("document2md.batch.shutil.which", return_value="/usr/bin/mineru")
     def test_auto_resolves_to_mineru_when_on_path(self, mock_which, mock_require_mineru, mock_server_cls):
         with BatchConverter(backend="auto") as convert:
@@ -75,7 +110,7 @@ class TestBatchConverterBackend(unittest.TestCase):
             self.assertEqual(convert.backend, "pymupdf")
 
     @patch("document2md.batch.MineruServer")
-    @patch("document2md.converter._mineru_version", return_value=(4, 4, 0))
+    @patch("document2md.converter._mineru_version", return_value=(5, 0, 0))
     @patch("document2md.converter.shutil.which", return_value="/usr/bin/mineru")
     @patch("document2md.batch.shutil.which", return_value="/usr/bin/mineru")
     def test_auto_raises_when_the_mineru_on_path_is_unsupported(
@@ -86,12 +121,12 @@ class TestBatchConverterBackend(unittest.TestCase):
             with BatchConverter(backend="auto"):
                 pass
 
-        self.assertIn("4.4.0", str(ctx.exception))
-        self.assertIn(">=3.4.5,<4", str(ctx.exception))
+        self.assertIn("5.0.0", str(ctx.exception))
+        self.assertIn(">=3.4.5,<5", str(ctx.exception))
         mock_server_cls.assert_not_called()
 
     @patch("document2md.batch.MineruServer")
-    @patch("document2md.batch._converter._require_mineru")
+    @patch("document2md.batch._converter._require_mineru", return_value=(3, 4, 5))
     def test_explicit_mineru_backend(self, mock_require_mineru, mock_server_cls):
         with BatchConverter(backend="mineru") as convert:
             self.assertEqual(convert.backend, "mineru")
@@ -235,6 +270,24 @@ class TestBatchConverterCall(unittest.TestCase):
         _, kwargs = mock_convert.call_args
         self.assertEqual(kwargs["timeout"], 42)
         self.assertTrue(kwargs["keep_mineru_output"])
+
+    @patch("document2md.converter.convert_to_markdown")
+    def test_forwards_the_default_mineru_tier(self, mock_convert):
+        self.converter(self.pdf_path, self.outdir, "nota-300.md")
+
+        self.assertEqual(mock_convert.call_args.kwargs["mineru_tier"], "standard")
+
+    @patch("document2md.converter.convert_to_markdown")
+    def test_forwards_mineru_tier_for_a_pdf(self, mock_convert):
+        BatchConverter(mineru_tier="basic")(self.pdf_path, self.outdir, "nota-300.md")
+
+        self.assertEqual(mock_convert.call_args.kwargs["mineru_tier"], "basic")
+
+    @patch("document2md.converter.convert_images_to_markdown")
+    def test_forwards_mineru_tier_for_images(self, mock_convert):
+        BatchConverter(mineru_tier="flash")(self.image_paths, self.outdir, "nota-200.md")
+
+        self.assertEqual(mock_convert.call_args.kwargs["mineru_tier"], "flash")
 
     @patch("document2md.converter.convert_to_markdown")
     def test_creates_outdir_if_missing(self, mock_convert):

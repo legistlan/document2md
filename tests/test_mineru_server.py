@@ -17,6 +17,11 @@ class TestWaitUntilHealthy(unittest.TestCase):
         _wait_until_healthy("http://127.0.0.1:1234", timeout=5)
         mock_get.assert_called_once_with("http://127.0.0.1:1234/health", timeout=2)
 
+    @patch("document2md.mineru_server.requests.get", return_value=_fake_response(200))
+    def test_polls_the_given_health_path(self, mock_get):
+        _wait_until_healthy("http://127.0.0.1:1234", timeout=5, health_path="/v1/health")
+        mock_get.assert_called_once_with("http://127.0.0.1:1234/v1/health", timeout=2)
+
     @patch("document2md.mineru_server.time.sleep")
     @patch("document2md.mineru_server.requests.get", return_value=_fake_response(503))
     def test_raises_after_timeout_if_never_healthy(self, mock_get, mock_sleep):
@@ -50,6 +55,41 @@ class TestMineruServer(unittest.TestCase):
         server.stop()
         self.assertNotIn(ENV_VAR, os.environ)
         mock_process.terminate.assert_called_once()
+
+    @patch("document2md.mineru_server._wait_until_healthy")
+    @patch("document2md.mineru_server.subprocess.Popen")
+    def test_mineru_3_server_command_and_health_path_are_unchanged(self, mock_popen, mock_wait):
+        mock_popen.return_value = MagicMock()
+
+        with MineruServer(port=9127):
+            pass
+
+        self.assertEqual(
+            mock_popen.call_args[0][0],
+            ["mineru-api", "--host", "127.0.0.1", "--port", "9127"],
+        )
+        mock_wait.assert_called_once_with("http://127.0.0.1:9127", health_path="/health")
+
+    @patch("document2md.mineru_server._wait_until_healthy")
+    @patch("document2md.mineru_server.subprocess.Popen")
+    def test_mineru_4_server_gets_tier_and_v1_health_path(self, mock_popen, mock_wait):
+        mock_popen.return_value = MagicMock()
+
+        with MineruServer(port=9128, tier="basic", mineru_major=4):
+            cmd = mock_popen.call_args[0][0]
+            upload_dir = cmd[cmd.index("--upload-dir") + 1]
+            # mineru-api 4.4.6 would otherwise write its uploads into the cwd.
+            self.assertTrue(os.path.isdir(upload_dir))
+
+        self.assertEqual(
+            cmd,
+            [
+                "mineru-api", "--host", "127.0.0.1", "--port", "9128",
+                "--tier", "basic", "--upload-dir", upload_dir,
+            ],
+        )
+        mock_wait.assert_called_once_with("http://127.0.0.1:9128", health_path="/v1/health")
+        self.assertFalse(os.path.exists(upload_dir))
 
     @patch("document2md.mineru_server._wait_until_healthy")
     @patch("document2md.mineru_server.subprocess.Popen")

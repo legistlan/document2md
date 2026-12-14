@@ -2,7 +2,7 @@
 title: "Install"
 ---
 
-document2md needs Python 3.10 or later.
+document2md needs Python 3.11 or later.
 
 ```bash
 pip install document2md
@@ -19,21 +19,25 @@ pip install "document2md[mineru]"
 ```
 
 adds the `mineru` backend, for OCR and layout analysis on scanned pages.
-`mineru[pipeline]` is a heavy dependency: expect a large download, and a
-one-time model download the first time it actually runs. On Debian/Ubuntu,
-mineru's OpenCV dependency also needs two system packages:
+The extra installs mineru 4 (`mineru>=4.4.6,<5`), a sizeable download that
+runs on the CPU with no extra system packages; each quality tier also
+downloads its models the first time it runs (about 226 MB for `flash`/`basic`,
+another 1.2 GB for the default `standard`). See [Backends](backends.qmd#mineru-4s-quality-tiers)
+for the tiers.
+
+mineru is often installed outside document2md's environment, so the `mineru`
+found on `PATH` is checked when a conversion starts: mineru 4.x and mineru
+3.x (3.4.5 or later) are both supported, each driven its own way, and
+anything else is refused. To install mineru on its own, as a standalone tool:
 
 ```bash
-sudo apt-get install libgl1 libglib2.0-0
+uv tool install "mineru>=4.4.6,<5"
 ```
 
-The extra pins `mineru[pipeline]>=3.4.5,<4`. mineru 4 is a rewrite of the
-command line and the `mineru-api` server that document2md drives (and it has
-no `pipeline` extra), so only mineru 3.x is supported. The extra also installs
-`six`, which mineru 3.4.5 imports without declaring it. mineru is often
-installed outside document2md's environment, so the `mineru` found on `PATH`
-is also checked when a conversion starts, and an unsupported one is refused.
-To install mineru on its own, as a standalone tool, use a supported version:
+An existing mineru 3 keeps working; to install or keep one instead of
+mineru 4 (it needs `six`, which mineru 3.4.5 imports without declaring it,
+and, on Debian/Ubuntu, `sudo apt-get install libgl1 libglib2.0-0` for its
+OpenCV):
 
 ```bash
 uv tool install "mineru[pipeline]>=3.4.5,<4" --with six
