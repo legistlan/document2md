@@ -86,7 +86,11 @@ page for worked examples; :doc:`api/batch` for the full API reference.
 every conversion in the batch at it via the ``MINERU_API_URL`` environment
 variable — instead of the ``mineru`` CLI spinning up (and reloading all
 layout/OCR models into) a fresh temporary server on every single
-invocation. See :doc:`api/mineru_server` for the full API reference.
+invocation. On mineru 4 the server gets ``--tier`` (the batch's
+``mineru_tier``, as its ceiling) and its own temporary ``--upload-dir``, and
+is polled at ``/v1/health`` rather than 3.x's ``/health``; on mineru 3 it
+is launched exactly as before. See :doc:`api/mineru_server` for the full
+API reference.
 
 ``document2md.converter`` — running mineru
 -----------------------------------------------
@@ -98,6 +102,22 @@ or one or more scanned page images
 (:py:func:`~document2md.converter.convert_images_to_markdown`), then hands
 mineru's raw Markdown to ``document2md.tables`` below before writing the
 result to disk. See :doc:`api/converter` for the full API reference.
+
+Two mineru generations are driven, chosen by the major version
+``mineru --version`` reports
+(:py:func:`~document2md.converter._require_mineru`, which accepts
+``>=3.4.5,<5`` and returns the version):
+
+- **mineru 3.x** — ``mineru -o <dir> -p <input> -b pipeline [--api-url
+  URL]``, reading ``<dir>/<stem>/auto/<stem>.md`` and its ``images/``
+  (``_run_mineru3``).
+- **mineru 4.x** — ``mineru-kit parse <input> -o <dir>/<stem>/<stem>.zip -f
+  zip --tier <mineru_tier> [--remote-url URL]``, unpacking the zip's
+  ``markdown.md`` and ``images/`` (``_run_mineru4``). The zip format is
+  chosen because its Markdown references figures as ``images/<name>``, the
+  same shape 3.x writes, while the default ``-f markdown`` inlines them as
+  ``data:`` URIs — so copying figures next to the output and rewriting
+  their references stays one piece of code for both.
 
 ``document2md.pymupdf_backend`` — reading a PDF's own text layer
 ----------------------------------------------------------------------

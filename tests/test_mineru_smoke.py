@@ -2,14 +2,24 @@
 
 Every other test mocks the subprocess boundary, so a mineru release that
 changes its CLI goes unnoticed (mineru 4 did, issue #11). This one runs the
-real thing; it is opt-in because it needs mineru and its ~1.1 GB of models:
+real thing, against whichever supported mineru `_require_mineru()` finds on
+PATH (3.x or 4.x, issue #13), and reports the version it found. It is opt-in
+because it needs mineru and its models:
 
-    DOCUMENT2MD_MINERU_SMOKE=1 python -m pytest tests -m mineru -v
+    DOCUMENT2MD_MINERU_SMOKE=1 python -m pytest tests -m mineru -v -s
 
-CI sets the variable on exactly one leg (document2md, Python 3.12).
+It asks for mineru 4's `basic` tier explicitly, for speed: `basic` needs only
+mineru 4's ~226 MB of ONNX models and runs in seconds on a CPU, while the
+product default, `standard`, pulls a 1.2 GB VLM. mineru 3 ignores the tier
+(and needs its own ~1.1 GB of models).
+
+CI runs it twice, in parallel: on the `document2md` / Python 3.12 leg against
+the mineru 4 the extra installs, and in the `mineru3-smoke` job against
+mineru 3.
 """
 import os
 import re
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,6 +46,12 @@ def _skip_reason() -> str | None:
     return None
 
 
+def _detected_mineru() -> str:
+    """The version and path of the mineru this test runs against."""
+    version = ".".join(map(str, converter._require_mineru()))
+    return f"mineru {version} at {shutil.which('mineru')}"
+
+
 def _normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
@@ -49,6 +65,8 @@ class TestMineruSmoke(unittest.TestCase):
         self.tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmpdir.cleanup)
         self.dir = Path(self.tmpdir.name)
+        self.mineru = _detected_mineru()
+        print(f"\nsmoke test against {self.mineru}")
 
         self.pdf_path = self.dir / "smoke.pdf"
         doc = pymupdf.open()
@@ -69,13 +87,15 @@ class TestMineruSmoke(unittest.TestCase):
             self.images.append(path)
 
     def _assert_has_lines(self, md_path: Path, copies: int = 1):
-        self.assertTrue(md_path.exists())
+        self.assertTrue(md_path.exists(), f"{md_path} missing ({self.mineru})")
         text = _normalize(md_path.read_text(encoding="utf-8"))
         for line in LINES:
-            self.assertEqual(text.count(line), copies, f"{line!r} in {text!r}")
+            self.assertEqual(
+                text.count(line), copies, f"{line!r} in {text!r} ({self.mineru})"
+            )
 
     def test_converts_a_pdf_and_a_set_of_images_with_real_mineru(self):
-        with BatchConverter(backend="mineru") as convert:
+        with BatchConverter(backend="mineru", mineru_tier="basic") as convert:
             pdf_md = convert(self.pdf_path, self.dir / "pdf_out", "smoke_pdf.md")
             self._assert_has_lines(pdf_md)
 

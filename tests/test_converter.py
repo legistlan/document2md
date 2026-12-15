@@ -2,6 +2,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -83,6 +84,29 @@ class TestConvertToMarkdown(unittest.TestCase):
         self.assertIn("-b", cmd)
         self.assertEqual(cmd[cmd.index("-b") + 1], "pipeline")
         self.assertEqual(cmd[cmd.index("-p") + 1], str(self.pdf_path))
+
+    @patch("document2md.converter.subprocess.run", side_effect=_fake_mineru_run)
+    @patch("document2md.converter.shutil.which", return_value="/usr/local/bin/mineru")
+    def test_mineru_3_argv_is_unchanged_and_ignores_the_tier(self, mock_which, mock_run):
+        with patch.dict(os.environ, {MINERU_API_URL_ENV_VAR: "http://127.0.0.1:9999"}):
+            convert_to_markdown(self.pdf_path, self.md_path, mineru_tier="flash")
+
+        cmd = mock_run.call_args[0][0]
+        self.assertEqual(
+            cmd,
+            [
+                "mineru", "-o", cmd[2], "-p", str(self.pdf_path), "-b", "pipeline",
+                "--api-url", "http://127.0.0.1:9999",
+            ],
+        )
+
+    @patch("document2md.converter.shutil.which", return_value="/usr/local/bin/mineru")
+    def test_rejects_an_unknown_tier_before_running_mineru(self, mock_which):
+        with patch("document2md.converter.subprocess.run") as mock_run:
+            with self.assertRaises(ValueError) as ctx:
+                convert_to_markdown(self.pdf_path, self.md_path, mineru_tier="ultra")
+        self.assertIn("ultra", str(ctx.exception))
+        mock_run.assert_not_called()
 
     @patch("document2md.converter.subprocess.run", side_effect=_fake_mineru_run)
     @patch("document2md.converter.shutil.which", return_value="/usr/local/bin/mineru")
@@ -324,30 +348,59 @@ class TestMineruVersionGate(unittest.TestCase):
     def test_accepts_version_printed_on_stderr(self):
         self._check(stderr="mineru, version 3.4.5\n")
 
-    def test_rejects_mineru_4(self):
-        for found in ("4.0.0", "4.4.0"):
+    def test_accepts_mineru_4(self):
+        for found in ("4.0.0", "4.4.6"):
             _mineru_version.cache_clear()
             with self.subTest(found=found):
-                with self.assertRaises(RuntimeError) as ctx:
-                    self._check(stdout=f"mineru, version {found}\n")
-                message = str(ctx.exception)
-                self.assertIn(found, message)
-                self.assertIn(">=3.4.5,<4", message)
-                self.assertIn("/usr/local/bin/mineru", message)
-                self.assertIn("document2md[mineru]", message)
-                self.assertIn(
-                    'uv tool install "mineru[pipeline]>=3.4.5,<4" --with six', message
-                )
+                self._check(stdout=f"MinerU version: {found}\nPython version: 3.12.14\n")
+
+    def test_returns_the_detected_version(self):
+        with patch(
+            "document2md.converter.subprocess.run",
+            _version_run(stdout="MinerU version: 4.4.6\nPython version: 3.12.14\n"),
+        ):
+            self.assertEqual(_require_mineru(), (4, 4, 6))
+        _mineru_version.cache_clear()
+        with patch(
+            "document2md.converter.subprocess.run",
+            _version_run(stdout="mineru, version 3.4.5\n"),
+        ):
+            self.assertEqual(_require_mineru(), (3, 4, 5))
+
+    def test_rejects_mineru_5(self):
+        with self.assertRaises(RuntimeError) as ctx:
+            self._check(stdout="MinerU version: 5.0.0\n")
+        message = str(ctx.exception)
+        self.assertIn("5.0.0", message)
+        self.assertIn(">=3.4.5,<5", message)
+        self.assertIn("/usr/local/bin/mineru", message)
+        self.assertIn("document2md[mineru]", message)
+        self.assertIn('uv tool install "mineru>=4.4.6,<5"', message)
+
+    def test_rejects_mineru_4_without_mineru_kit(self):
+        which = {"mineru": "/usr/local/bin/mineru", "mineru-kit": None}
+        with patch("document2md.converter.shutil.which", side_effect=which.get):
+            with self.assertRaises(RuntimeError) as ctx:
+                self._check(stdout="MinerU version: 4.4.6\n")
+        self.assertIn("mineru-kit", str(ctx.exception))
+        self.assertIn("4.4.6", str(ctx.exception))
+
+    def test_mineru_3_does_not_need_mineru_kit(self):
+        which = {"mineru": "/usr/local/bin/mineru", "mineru-kit": None}
+        with patch("document2md.converter.shutil.which", side_effect=which.get):
+            self._check(stdout="mineru, version 3.4.5\n")
 
     def test_rejects_a_version_below_the_minimum(self):
         with self.assertRaises(RuntimeError) as ctx:
             self._check(stdout="mineru, version 3.4.4\n")
         self.assertIn("3.4.4", str(ctx.exception))
+        self.assertIn(">=3.4.5,<5", str(ctx.exception))
 
     def test_rejects_unparsable_output(self):
         with self.assertRaises(RuntimeError) as ctx:
             self._check(stdout="no digits here\n")
         self.assertIn("unknown version", str(ctx.exception))
+        self.assertIn(">=3.4.5,<5", str(ctx.exception))
 
     def test_rejects_a_failing_version_call(self):
         with self.assertRaises(RuntimeError) as ctx:
@@ -372,3 +425,154 @@ class TestMineruVersionGate(unittest.TestCase):
             _require_mineru()
         self.assertEqual(run.call_count, 1)
         self.assertEqual(run.call_args[0][0], ["/usr/local/bin/mineru", "--version"])
+
+
+def _fake_mineru4_run(cmd, check, timeout=None, figure=True):
+    """Simulates `mineru-kit parse <input> -o <x>.zip -f zip`: a zip holding
+    markdown.md, which references its figure as images/<name>, plus the
+    figure and mineru's JSON side files (the layout recorded in issue #13)."""
+    zip_path = Path(cmd[cmd.index("-o") + 1])
+    input_path = Path(cmd[2])
+    body = f"# OCR of {input_path.stem}\n"
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        if figure:
+            body += "\n![](images/page_0_image_1.jpg)\n"
+            archive.writestr("images/page_0_image_1.jpg", b"fake-image-bytes")
+        archive.writestr("markdown.md", body)
+        archive.writestr("middle_json.json", "{}")
+        archive.writestr("structured_content.json", "{}")
+
+
+def _fake_mineru4_run_text_only(cmd, check, timeout=None):
+    _fake_mineru4_run(cmd, check, timeout, figure=False)
+
+
+class TestMineru4Driver(unittest.TestCase):
+    """The mineru 4 path: `mineru-kit parse`, chosen by the detected major version."""
+
+    def setUp(self):
+        version_patcher = patch(
+            "document2md.converter._mineru_version", return_value=(4, 4, 6)
+        )
+        version_patcher.start()
+        self.addCleanup(version_patcher.stop)
+        which_patcher = patch(
+            "document2md.converter.shutil.which", return_value="/usr/local/bin/mineru"
+        )
+        which_patcher.start()
+        self.addCleanup(which_patcher.stop)
+        mineru_server_patcher = patch("document2md.converter.MineruServer")
+        self.mock_mineru_server_cls = mineru_server_patcher.start()
+        self.mock_mineru_server_cls.return_value = MagicMock()
+        self.addCleanup(mineru_server_patcher.stop)
+        env_patcher = patch.dict(os.environ, {}, clear=False)
+        env_patcher.start()
+        os.environ.pop(MINERU_API_URL_ENV_VAR, None)
+        self.addCleanup(env_patcher.stop)
+
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.dir = Path(self.tmpdir.name)
+        self.pdf_path = self.dir / "02011980-MAT.pdf"
+        self.pdf_path.write_bytes(b"%PDF-1.4 fake")
+        self.md_path = self.dir / "02011980-MAT.md"
+        self.images = [self.dir / "page-080.jpg", self.dir / "page-081.jpg"]
+        for img in self.images:
+            img.write_bytes(b"\xff\xd8\xff fake jpeg")
+
+    @patch("document2md.converter.subprocess.run", side_effect=_fake_mineru4_run)
+    def test_runs_mineru_kit_parse_with_the_default_tier(self, mock_run):
+        convert_to_markdown(self.pdf_path, self.md_path)
+
+        cmd = mock_run.call_args[0][0]
+        self.assertEqual(cmd[:3], ["mineru-kit", "parse", str(self.pdf_path)])
+        self.assertTrue(cmd[cmd.index("-o") + 1].endswith(".zip"))
+        self.assertEqual(cmd[cmd.index("-f") + 1], "zip")
+        self.assertEqual(cmd[cmd.index("--tier") + 1], "standard")
+        self.assertNotIn("--remote-url", cmd)
+        self.assertNotIn("-b", cmd)
+        self.assertEqual(mock_run.call_args.kwargs, {"check": True, "timeout": DEFAULT_TIMEOUT_SECONDS})
+
+    @patch("document2md.converter.subprocess.run", side_effect=_fake_mineru4_run)
+    def test_passes_the_requested_tier(self, mock_run):
+        convert_to_markdown(self.pdf_path, self.md_path, mineru_tier="basic", timeout=42)
+
+        cmd = mock_run.call_args[0][0]
+        self.assertEqual(cmd[cmd.index("--tier") + 1], "basic")
+        self.assertEqual(mock_run.call_args.kwargs["timeout"], 42)
+
+    @patch("document2md.converter.subprocess.run", side_effect=_fake_mineru4_run)
+    def test_passes_remote_url_when_a_server_is_running(self, mock_run):
+        os.environ[MINERU_API_URL_ENV_VAR] = "http://127.0.0.1:9999"
+        convert_to_markdown(self.pdf_path, self.md_path)
+
+        cmd = mock_run.call_args[0][0]
+        self.assertEqual(cmd[cmd.index("--remote-url") + 1], "http://127.0.0.1:9999")
+        self.assertNotIn("--api-url", cmd)
+
+    @patch("document2md.converter.subprocess.run")
+    def test_rejects_an_unknown_tier_before_running_mineru(self, mock_run):
+        for convert, source in (
+            (convert_to_markdown, self.pdf_path),
+            (convert_images_to_markdown, self.images),
+        ):
+            with self.subTest(convert=convert.__name__):
+                with self.assertRaises(ValueError):
+                    convert(source, self.md_path, mineru_tier="ultra")
+        mock_run.assert_not_called()
+
+    @patch("document2md.converter.subprocess.run", side_effect=_fake_mineru4_run)
+    def test_pdf_figures_are_copied_and_references_rewritten(self, mock_run):
+        convert_to_markdown(self.pdf_path, self.md_path)
+
+        text = self.md_path.read_text(encoding="utf-8")
+        self.assertIn("# OCR of 02011980-MAT", text)
+        self.assertIn("](02011980-MAT_images/page_0_image_1.jpg)", text)
+        self.assertTrue((self.dir / "02011980-MAT_images" / "page_0_image_1.jpg").exists())
+        self.assertFalse((self.dir / "02011980-MAT_mineru").exists())
+
+    @patch("document2md.converter.subprocess.run", side_effect=_fake_mineru4_run)
+    def test_keeps_mineru_4_output_when_requested(self, mock_run):
+        convert_to_markdown(self.pdf_path, self.md_path, keep_mineru_output=True)
+
+        page_dir = self.dir / "02011980-MAT_mineru" / "02011980-MAT"
+        self.assertTrue((page_dir / "02011980-MAT.zip").exists())
+        self.assertTrue((page_dir / "markdown.md").exists())
+        self.assertTrue((page_dir / "middle_json.json").exists())
+
+    @patch("document2md.converter.subprocess.run", side_effect=_fake_mineru4_run_text_only)
+    def test_no_figures_means_no_images_dir(self, mock_run):
+        convert_to_markdown(self.pdf_path, self.md_path)
+
+        self.assertFalse((self.dir / "02011980-MAT_images").exists())
+
+    @patch("document2md.converter.subprocess.run", side_effect=_fake_mineru4_run)
+    def test_images_are_concatenated_and_figures_namespaced_per_page(self, mock_run):
+        md_path = self.dir / "nota.md"
+        convert_images_to_markdown(self.images, md_path, mineru_tier="flash")
+
+        self.assertEqual(mock_run.call_count, 2)
+        for call in mock_run.call_args_list:
+            cmd = call[0][0]
+            self.assertEqual(cmd[:2], ["mineru-kit", "parse"])
+            self.assertEqual(cmd[cmd.index("--tier") + 1], "flash")
+        text = md_path.read_text(encoding="utf-8")
+        self.assertLess(text.index("OCR of page-080"), text.index("OCR of page-081"))
+        for img in self.images:
+            self.assertTrue((self.dir / "nota_images" / img.stem / "page_0_image_1.jpg").exists())
+            self.assertIn(f"](nota_images/{img.stem}/page_0_image_1.jpg)", text)
+
+    @patch("document2md.converter.subprocess.run", side_effect=_fake_mineru4_run_text_only)
+    def test_multi_page_server_gets_the_tier(self, mock_run):
+        convert_images_to_markdown(self.images, self.dir / "nota.md", mineru_tier="basic")
+
+        self.mock_mineru_server_cls.assert_called_once_with(tier="basic", mineru_major=4)
+
+    @patch(
+        "document2md.converter.subprocess.run",
+        side_effect=subprocess.CalledProcessError(1, ["mineru-kit", "parse"]),
+    )
+    def test_a_failing_parse_raises(self, mock_run):
+        with self.assertRaises(subprocess.CalledProcessError):
+            convert_to_markdown(self.pdf_path, self.md_path)
+

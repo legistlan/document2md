@@ -16,7 +16,11 @@ from pathlib import Path
 
 from document2md import converter as _converter
 from document2md import pymupdf_backend as _pymupdf_backend
-from document2md.converter import DEFAULT_TIMEOUT_SECONDS
+from document2md.converter import (
+    DEFAULT_MINERU_TIER,
+    DEFAULT_TIMEOUT_SECONDS,
+    _check_mineru_tier,
+)
 from document2md.cutter import cut_markdown_by_titles
 from document2md.mineru_server import ENV_VAR as _MINERU_API_URL_ENV_VAR
 from document2md.mineru_server import MineruServer
@@ -60,17 +64,25 @@ class BatchConverter:
     after it down to just this one. Left out (the default), the whole
     conversion is kept as-is, on the assumption that the whole document is
     what was asked for.
+
+    `mineru_tier` is mineru 4's quality tier (`"flash"`, `"basic"`,
+    `"standard"` — the default — or `"advanced"`; anything else raises
+    `ValueError`): it is passed to every `mineru-kit parse` call and is the
+    warm server's tier ceiling. mineru 3, which has a single pipeline, and
+    the `pymupdf` backend accept and ignore it.
     """
 
-    def __init__(self, backend: str = "auto"):
+    def __init__(self, backend: str = "auto", mineru_tier: str = DEFAULT_MINERU_TIER):
         """Create an unstarted converter for the requested `backend`
-        (`"auto"`, `"mineru"` or `"pymupdf"`; anything else raises
-        `ValueError`); call `__enter__` (or use as a context manager) before
-        calling it."""
+        (`"auto"`, `"mineru"` or `"pymupdf"`) and `mineru_tier` (one of
+        `converter.MINERU_TIERS`); anything else raises `ValueError`. Call
+        `__enter__` (or use as a context manager) before calling it."""
         if backend not in BACKENDS:
             raise ValueError(
                 f"Unknown backend {backend!r}; accepted values: {', '.join(BACKENDS)}"
             )
+        _check_mineru_tier(mineru_tier)
+        self.mineru_tier = mineru_tier
         self._requested_backend = backend
         self.backend: str | None = None
         self._server: MineruServer | None = None
@@ -92,9 +104,17 @@ class BatchConverter:
             self.backend = self._requested_backend
 
         if self.backend == "mineru":
-            _converter._require_mineru()
+            version = _converter._require_mineru()
             if _MINERU_API_URL_ENV_VAR not in os.environ:
-                self._server = MineruServer()
+                if version[0] >= 4:
+                    # mineru 4: the server's --tier is a ceiling, so it gets
+                    # the same tier every `mineru-kit parse --remote-url`
+                    # call asks for.
+                    self._server = MineruServer(
+                        tier=self.mineru_tier, mineru_major=version[0]
+                    )
+                else:
+                    self._server = MineruServer()
                 self._server.start()
         else:
             _pymupdf_backend._require_pymupdf()
@@ -128,8 +148,8 @@ class BatchConverter:
         to a single note; left as `None` (the default), the whole conversion
         is kept as-is. `keep_mineru_output` and `timeout` are forwarded to
         `converter.convert_to_markdown`/`convert_images_to_markdown` for the
-        `mineru` backend; both are accepted but ignored for `pymupdf`, which
-        needs neither.
+        `mineru` backend, along with this converter's `mineru_tier`; all are
+        accepted but ignored for `pymupdf`, which needs none of them.
 
         Under the `pymupdf` backend, a list of page images (which always
         need OCR) or a PDF without enough of an embedded text layer (see
@@ -156,11 +176,13 @@ class BatchConverter:
             _converter.convert_images_to_markdown(
                 [Path(p) for p in path_or_paths], dest,
                 timeout=timeout, keep_mineru_output=keep_mineru_output,
+                mineru_tier=self.mineru_tier,
             )
         else:
             _converter.convert_to_markdown(
                 Path(path_or_paths), dest,
                 timeout=timeout, keep_mineru_output=keep_mineru_output,
+                mineru_tier=self.mineru_tier,
             )
 
         if titulo is None:

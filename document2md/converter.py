@@ -2,6 +2,11 @@
 Markdown, then rewrite its raw HTML table fallback into Markdown tables (see
 document2md.tables).
 
+Two mineru generations are driven, chosen by the major version `mineru
+--version` reports (see `_require_mineru`): mineru 3.x through `mineru -o -p
+-b pipeline` (`_run_mineru3`), and mineru 4.x through `mineru-kit parse`
+(`_run_mineru4`), whose quality tier is the `mineru_tier` keyword.
+
 Reuses an already-running mineru-api server via MINERU_API_URL when one is
 set (see document2md.mineru_server), so a batch of documents shares one warm
 server instead of each call starting and stopping its own.
@@ -13,6 +18,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import zipfile
 from pathlib import Path
 
 from document2md.mineru_server import ENV_VAR as MINERU_API_URL_ENV_VAR
@@ -42,12 +48,29 @@ def _mineru_out_dir(md_path: Path, keep_mineru_output: bool):
     return tempfile.TemporaryDirectory()
 
 
-# The mineru releases the backend drives. Keep in step with the `mineru` extra
-# in pyproject.toml (`mineru[pipeline]>=3.4.5,<4`): mineru 4 replaced the CLI
-# and the mineru-api server this module shells out to, so only 3.x works.
+# The mineru releases the backend drives, at run time: 3.x (>=3.4.5) through
+# `mineru -o -p -b pipeline`, 4.x through `mineru-kit parse` (mineru 4
+# replaced the 3.x CLI). The `mineru` extra in pyproject.toml installs only
+# 4.x (`mineru>=4.4.6,<5`); a 3.x already on PATH keeps working. Keep the two
+# in step.
 MINERU_MIN_VERSION = (3, 4, 5)
-MINERU_MAX_VERSION = (4,)  # exclusive
-MINERU_SUPPORTED_SPEC = ">=3.4.5,<4"
+MINERU_MAX_VERSION = (5,)  # exclusive
+MINERU_SUPPORTED_SPEC = ">=3.4.5,<5"
+# mineru 4's install spec, named in the "not supported" message.
+MINERU4_INSTALL_SPEC = ">=4.4.6,<5"
+
+# mineru 4's quality tiers (`mineru-kit parse --tier`), cheapest first.
+# mineru 3 has a single pipeline and ignores the tier.
+MINERU_TIERS = ("flash", "basic", "standard", "advanced")
+DEFAULT_MINERU_TIER = "standard"
+
+
+def _check_mineru_tier(tier: str) -> None:
+    """Raise ValueError unless `tier` is one of MINERU_TIERS."""
+    if tier not in MINERU_TIERS:
+        raise ValueError(
+            f"Unknown mineru tier {tier!r}; accepted values: {', '.join(MINERU_TIERS)}"
+        )
 
 
 @functools.lru_cache(maxsize=None)
@@ -71,14 +94,17 @@ def _mineru_version(executable: str) -> tuple[int, ...] | None:
     return tuple(int(part) for part in match.group().split("."))
 
 
-def _require_mineru() -> None:
-    """Raise RuntimeError with an actionable message if the `mineru` CLI
-    isn't on PATH, or is a version this backend can't drive (anything outside
-    MINERU_SUPPORTED_SPEC), instead of letting `subprocess.run` fail opaquely.
+def _require_mineru() -> tuple[int, ...]:
+    """Return the version of the `mineru` CLI on PATH, as a tuple of ints, or
+    raise RuntimeError with an actionable message if it isn't installed, is a
+    version this backend can't drive (anything outside
+    MINERU_SUPPORTED_SPEC), or is a mineru 4 without its `mineru-kit`
+    command — instead of letting `subprocess.run` fail opaquely.
 
     The version is checked at run time, not only through the pip pin, because
     mineru is often installed outside document2md's environment (a standalone
-    uv tool, say), where the pin protects nothing."""
+    uv tool, say), where the pin protects nothing. Its major version picks the
+    driver: 3 → `_run_mineru3`, 4 → `_run_mineru4`."""
     path = shutil.which("mineru")
     if path is None:
         raise RuntimeError(
@@ -90,17 +116,21 @@ def _require_mineru() -> None:
         found = "unknown version" if version is None else ".".join(map(str, version))
         raise RuntimeError(
             f"mineru {found} at {path} is not supported; document2md's mineru "
-            f"backend needs mineru{MINERU_SUPPORTED_SPEC} (mineru 4 replaced the "
-            "CLI it drives). Install a supported version with: "
-            'pip install "document2md[mineru]" (or, for a standalone tool: '
-            # --with six: mineru 3.4.5 imports `six` without declaring it
-            # (review fix-1 of issue #11).
-            f'uv tool install "mineru[pipeline]{MINERU_SUPPORTED_SPEC}" --with six)'
+            f"backend needs mineru{MINERU_SUPPORTED_SPEC}. Install a supported "
+            'version with: pip install "document2md[mineru]" (or, for a '
+            f'standalone tool: uv tool install "mineru{MINERU4_INSTALL_SPEC}")'
         )
+    if version[0] >= 4 and shutil.which("mineru-kit") is None:
+        raise RuntimeError(
+            f"mineru {'.'.join(map(str, version))} at {path} has no 'mineru-kit' "
+            "command on PATH, which document2md's mineru backend drives on "
+            "mineru 4. Reinstall it with: pip install \"document2md[mineru]\""
+        )
+    return version
 
 
-def _run_mineru(input_path: Path, tmp_out: str, timeout: float) -> tuple[str, Path | None]:
-    """Run mineru's pipeline backend on one input file (PDF or image) inside
+def _run_mineru3(input_path: Path, tmp_out: str, timeout: float) -> tuple[str, Path | None]:
+    """Run mineru 3's pipeline backend on one input file (PDF or image) inside
     the given temp directory. Returns the raw Markdown text and the directory
     of any figures mineru extracted (or None if there were none).
 
@@ -120,13 +150,63 @@ def _run_mineru(input_path: Path, tmp_out: str, timeout: float) -> tuple[str, Pa
     return md_text, None
 
 
+def _run_mineru4(
+    input_path: Path, tmp_out: str, timeout: float, tier: str
+) -> tuple[str, Path | None]:
+    """Run mineru 4's `mineru-kit parse` at quality `tier` on one input file
+    (PDF or image) inside the given temp directory. Returns the raw Markdown
+    text and the directory of any figures mineru extracted (or None if there
+    were none), like `_run_mineru3`.
+
+    The output is asked for as `-f zip`, not the default `-f markdown`: the
+    latter inlines every figure as a `data:` URI, while the zip holds
+    `markdown.md` referencing `images/<name>` plus the image files — the
+    same `images/…` shape 3.x writes, so the callers' copy-and-rewrite of
+    figures is shared. The zip is written and unpacked under
+    `<tmp_out>/<input stem>/`.
+
+    Reuses the MINERU_API_URL server if set (`--remote-url`; see
+    mineru_server.MineruServer, which on 4.x is started with the same tier
+    as its ceiling)."""
+    api_url = os.environ.get(MINERU_API_URL_ENV_VAR)
+    page_dir = Path(tmp_out) / input_path.stem
+    page_dir.mkdir(parents=True, exist_ok=True)
+    zip_path = page_dir / f"{input_path.stem}.zip"
+    cmd = [
+        "mineru-kit", "parse", str(input_path),
+        "-o", str(zip_path), "-f", "zip", "--tier", tier,
+    ]
+    if api_url:
+        cmd += ["--remote-url", api_url]
+    subprocess.run(cmd, check=True, timeout=timeout)
+
+    with zipfile.ZipFile(zip_path) as archive:
+        archive.extractall(page_dir)
+    md_text = (page_dir / "markdown.md").read_text(encoding="utf-8")
+    images_src = page_dir / "images"
+    if images_src.is_dir() and any(images_src.iterdir()):
+        return md_text, images_src
+    return md_text, None
+
+
+def _run_mineru(
+    version: tuple[int, ...], input_path: Path, tmp_out: str, timeout: float, tier: str
+) -> tuple[str, Path | None]:
+    """Dispatch one input to the driver for mineru `version`'s major version."""
+    if version[0] >= 4:
+        return _run_mineru4(input_path, tmp_out, timeout, tier)
+    return _run_mineru3(input_path, tmp_out, timeout)
+
+
 def convert_to_markdown(
     pdf_path: Path,
     md_path: Path,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     keep_mineru_output: bool = False,
+    mineru_tier: str = DEFAULT_MINERU_TIER,
 ) -> None:
-    """Convert a PDF to Markdown using mineru's pipeline backend.
+    """Convert a PDF to Markdown using mineru (its pipeline backend on 3.x,
+    `mineru-kit parse` at quality `mineru_tier` on 4.x).
 
     mineru auto-detects which parts of the document need OCR internally, so
     this handles both born-digital and scanned DOF editions, and produces
@@ -149,14 +229,18 @@ def convert_to_markdown(
     useful when a conversion looks wrong and mineru's own read of the page is
     the first thing worth inspecting.
 
+    `mineru_tier` is one of MINERU_TIERS (anything else raises ValueError
+    before mineru runs); mineru 3, which has a single pipeline, ignores it.
+
     Raises subprocess.TimeoutExpired if mineru doesn't finish within
     `timeout` seconds — callers doing batch work should catch this and skip
     the offending document rather than let one stuck conversion block an
     entire run."""
-    _require_mineru()
+    _check_mineru_tier(mineru_tier)
+    version = _require_mineru()
 
     with _mineru_out_dir(md_path, keep_mineru_output) as tmp_out:
-        md_text, images_src = _run_mineru(pdf_path, tmp_out, timeout)
+        md_text, images_src = _run_mineru(version, pdf_path, tmp_out, timeout, mineru_tier)
         if images_src is not None:
             images_dirname = f"{pdf_path.stem}_images"
             shutil.copytree(
@@ -172,6 +256,7 @@ def convert_images_to_markdown(
     md_path: Path,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     keep_mineru_output: bool = False,
+    mineru_tier: str = DEFAULT_MINERU_TIER,
 ) -> None:
     """Convert one or more scanned page images into a single Markdown document.
 
@@ -198,7 +283,8 @@ def convert_images_to_markdown(
     `keep_mineru_output`, like in convert_to_markdown(), keeps mineru's raw
     per-page output instead of discarding it — each page lands in its own
     `<md stem>_mineru/<image stem>/` subdirectory, mirroring how the
-    extracted figures are namespaced per page.
+    extracted figures are namespaced per page. `mineru_tier` is validated and
+    used (4.x) or ignored (3.x) as in convert_to_markdown().
 
     A note spanning several pages OCRs each page with a separate `mineru`
     invocation; left alone, that means reloading mineru's layout/OCR models
@@ -206,8 +292,10 @@ def convert_images_to_markdown(
     already running a batch server across multiple notes) and there's more
     than one page, this starts a MineruServer for the duration of the loop
     so all of this note's pages share one already-warm server instead of
-    each page starting and stopping its own."""
-    _require_mineru()
+    each page starting and stopping its own (on 4.x, with `mineru_tier` as
+    its tier ceiling)."""
+    _check_mineru_tier(mineru_tier)
+    version = _require_mineru()
     image_paths = [Path(p) for p in image_paths]
     if not image_paths:
         raise ValueError("convert_images_to_markdown requires at least one image path")
@@ -215,10 +303,17 @@ def convert_images_to_markdown(
     images_dirname = f"{md_path.stem}_images"
     parts = []
     needs_server = len(image_paths) > 1 and MINERU_API_URL_ENV_VAR not in os.environ
-    server = MineruServer() if needs_server else contextlib.nullcontext()
+    if not needs_server:
+        server = contextlib.nullcontext()
+    elif version[0] >= 4:
+        server = MineruServer(tier=mineru_tier, mineru_major=version[0])
+    else:
+        server = MineruServer()
     with server, _mineru_out_dir(md_path, keep_mineru_output) as tmp_out:
         for image_path in image_paths:
-            md_text, images_src = _run_mineru(image_path, tmp_out, timeout)
+            md_text, images_src = _run_mineru(
+                version, image_path, tmp_out, timeout, mineru_tier
+            )
             if images_src is not None:
                 page_dest = md_path.parent / images_dirname / image_path.stem
                 shutil.copytree(images_src, page_dest, dirs_exist_ok=True)

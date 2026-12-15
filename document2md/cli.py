@@ -6,7 +6,11 @@ import sys
 from pathlib import Path
 
 from document2md.batch import BatchConverter
-from document2md.converter import DEFAULT_TIMEOUT_SECONDS
+from document2md.converter import (
+    DEFAULT_MINERU_TIER,
+    DEFAULT_TIMEOUT_SECONDS,
+    MINERU_TIERS,
+)
 
 
 def parse_args(argv=None):
@@ -61,6 +65,11 @@ def parse_args(argv=None):
         "when it's on PATH, otherwise pymupdf, reading a PDF's own embedded text "
         "layer without OCR)",
     )
+    parser.add_argument(
+        "--mineru-tier", choices=MINERU_TIERS, default=DEFAULT_MINERU_TIER,
+        help="mineru 4 quality tier; ignored by mineru 3 and by the pymupdf backend "
+        f"(default: {DEFAULT_MINERU_TIER})",
+    )
     return parser.parse_args(argv)
 
 
@@ -96,7 +105,7 @@ def main(argv=None):
         path_or_paths = image_paths
 
     try:
-        with BatchConverter(backend=args.backend) as convert:
+        with BatchConverter(backend=args.backend, mineru_tier=args.mineru_tier) as convert:
             print(f"Converting to Markdown ({convert.backend})...")
             md_path = convert(
                 path_or_paths, outdir, md_filename, args.titulo, args.titulo_siguiente,

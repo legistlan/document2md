@@ -19,9 +19,18 @@ backend over an installed mineru. The light backend exists to make
 |--------------------|-----------------------------------|-------------------------------------|
 | Quality            | Reference: the best structure document2md produces | Slightly worse structure |
 | Speed              | Slow: runs real layout/OCR models  | Orders of magnitude faster          |
-| Install size       | Heavy (`mineru[pipeline]`, an optional extra, plus system OpenCV packages) | Small, core dependency |
+| Install size       | Heavy (`mineru`, an optional extra, plus per-tier model downloads) | Small, core dependency |
 | What it can read   | PDFs and scanned page images, digital or scanned alike | Only a PDF with enough of an embedded text layer |
 | Figures            | Extracted, alongside the Markdown  | Not extracted                       |
+
+## mineru 4's quality tiers
+
+mineru 4 trades speed for quality through tiers: `flash`, `basic`,
+`standard` and `advanced`. document2md uses `standard`, mineru's own default
+for normal reading, unless told otherwise with `--mineru-tier` or
+`BatchConverter(mineru_tier=...)`. `basic` needs only about 226 MB of models
+and converts a page in seconds on a CPU; `standard` adds a 1.2 GB
+vision-language model. mineru 3 has a single pipeline and ignores the tier.
 
 ## What counts as "enough" of a text layer
 

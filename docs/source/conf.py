@@ -71,9 +71,8 @@ add_module_names = False
 # document2md/pymupdf_backend.py imports pymupdf/pymupdf4llm lazily, inside
 # functions rather than at module level, so autodoc needs no mock for either;
 # document2md is installed with --no-deps in website.yml and test.yml precisely
-# so neither the heavy mineru[pipeline] install (and its libgl1/opencv system
-# dependency, see .github/workflows/test.yml) nor pymupdf4llm ever has to
-# happen for a docs build.
+# so neither the heavy mineru install nor pymupdf4llm ever has to happen for a
+# docs build.
 
 # -- Options for HTML output ----------------------------------------------
 
